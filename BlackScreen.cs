@@ -1,41 +1,51 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
+using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Black Screen")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 judehunter")]
+[assembly: AssemblyVersion("1.1.0.2")]
+[assembly: AssemblyInformationalVersion("1.1.0-beta.2")]
 
 internal sealed class BlackScreen : NativeWindow, IDisposable
 {
-    private const int HotkeyId = 1;
-    private const int ModAlt = 0x0001, ModControl = 0x0002, ModNoRepeat = 0x4000;
     private const int WmHotkey = 0x0312, WmDisplayChange = 0x007E, WmClose = 0x0010;
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterHotKey(IntPtr window, int id, int modifiers, Keys key);
-
-    [DllImport("user32.dll")]
-    private static extern bool UnregisterHotKey(IntPtr window, int id);
-
-    private readonly List<Cover> covers = new List<Cover>();
-    private Point initialPointer;
-    private bool registered;
+    private readonly Blackout blackout = new Blackout(form => form.Show(), hidden =>
+    {
+        if (hidden) Cursor.Hide();
+        else Cursor.Show();
+    });
+    private Shortcut shortcut;
+    private bool editing;
 
     [STAThread]
     private static int Main()
+    {
+        // Let using blocks uncover the desktop before reporting UI thread failures.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        try { return Run(); }
+        catch (Exception error)
+        {
+            MessageBox.Show("Black Screen stopped.\n\n" + error.Message, "Black Screen",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 3;
+        }
+    }
+
+    private static int Run()
     {
         bool first;
         using (var instance = new Mutex(false, @"Local\BlackScreen.5B9A4226", out first))
         {
             if (!first)
             {
-                MessageBox.Show("Black Screen is already running. Press Ctrl+Alt+B to toggle it, " +
-                    "or right-click its tray icon to exit.", "Black Screen",
+                MessageBox.Show("Black Screen is already running. Right-click its tray icon " +
+                    "to see or change the shortcut, or to exit.", "Black Screen",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 1;
             }
@@ -44,24 +54,36 @@ internal sealed class BlackScreen : NativeWindow, IDisposable
             using (var app = new BlackScreen())
             {
                 app.CreateHandle(new CreateParams { Caption = "Black Screen" });
-                app.registered = RegisterHotKey(app.Handle, HotkeyId,
-                    ModControl | ModAlt | ModNoRepeat, Keys.B);
-                if (!app.registered)
+                app.shortcut = new Shortcut(app.Handle);
+                try { app.shortcut.Load(); }
+                catch (Exception error)
                 {
-                    var error = new Win32Exception(Marshal.GetLastWin32Error());
-                    MessageBox.Show("Could not register Ctrl+Alt+B. Another app may be using it. " +
-                        "Free the shortcut and launch Black Screen again.\n\n" + error.Message,
+                    MessageBox.Show(error.Message + "\n\nChoose a shortcut or cancel to exit.",
                         "Black Screen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return 2;
+                    if (!app.EditShortcut()) return 2;
                 }
 
                 using (var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
                 using (var menu = new ContextMenuStrip())
                 using (var tray = new NotifyIcon())
                 {
+                    var edit = menu.Items.Add("");
+                    Action update = delegate
+                    {
+                        tray.Text = "Black Screen (" + app.shortcut.Current + ")";
+                        edit.Text = "Shortcut: " + app.shortcut.Current + "...";
+                    };
+                    edit.Click += delegate { if (app.EditShortcut()) update(); };
+                    update();
+                    menu.Items.Add("License", null, delegate
+                    {
+                        using (var reader = new StreamReader(Assembly.GetExecutingAssembly()
+                            .GetManifestResourceStream("BlackScreen.LICENSE")))
+                            MessageBox.Show(reader.ReadToEnd(), "Black Screen license");
+                    });
+                    menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add("Exit", null, delegate { Application.ExitThread(); });
                     tray.Icon = icon;
-                    tray.Text = "Black Screen (Ctrl+Alt+B)";
                     tray.ContextMenuStrip = menu;
                     tray.Visible = true;
                     Application.Run();
@@ -71,20 +93,29 @@ internal sealed class BlackScreen : NativeWindow, IDisposable
         return 0;
     }
 
+    private bool EditShortcut()
+    {
+        if (editing) return false;
+        editing = true;
+        try
+        {
+            using (var dialog = new ShortcutDialog(shortcut))
+                return dialog.ShowDialog() == DialogResult.OK;
+        }
+        finally { editing = false; }
+    }
+
     protected override void WndProc(ref Message message)
     {
         switch (message.Msg)
         {
             case WmHotkey:
-                if (message.WParam.ToInt32() == HotkeyId)
-                {
-                    if (covers.Count == 0) Blackout();
-                    else Restore();
-                }
+                if (!editing && shortcut != null && shortcut.Id != 0 && message.WParam == (IntPtr)shortcut.Id)
+                    blackout.Toggle(Cursor.Position, Array.ConvertAll(Screen.AllScreens, s => s.Bounds));
                 return;
             case WmDisplayChange:
                 // A monitor may have moved or disappeared. Rebuild on the next press.
-                Restore();
+                blackout.Restore();
                 break;
             case WmClose:
                 Application.ExitThread();
@@ -93,29 +124,77 @@ internal sealed class BlackScreen : NativeWindow, IDisposable
         base.WndProc(ref message);
     }
 
-    private void Blackout()
+    public void Dispose()
     {
-        initialPointer = Cursor.Position;
-        Cursor.Hide();
-        foreach (var screen in Screen.AllScreens)
+        blackout.Dispose();
+        if (shortcut != null) shortcut.Dispose();
+        DestroyHandle();
+    }
+}
+
+// Keep the two desktop side effects replaceable so tests can use unshown forms.
+internal sealed class Blackout : IDisposable
+{
+    private readonly Action<Form> show;
+    private readonly Action<bool> setCursorHidden;
+    private readonly List<Form> covers = new List<Form>();
+    private Point initialPointer;
+    private bool active;
+
+    internal Blackout(Action<Form> show, Action<bool> setCursorHidden)
+    {
+        this.show = show;
+        this.setCursorHidden = setCursorHidden;
+    }
+
+    internal void Toggle(Point pointer, Rectangle[] screens)
+    {
+        if (active)
         {
-            var cover = new Cover(screen.Bounds);
-            covers.Add(cover);
-            cover.MouseMove += OnMouseMove;
-            cover.Show();
+            Restore();
+            return;
+        }
+        if (screens.Length == 0) return;
+
+        initialPointer = pointer;
+        setCursorHidden(true);
+        active = true;
+        try
+        {
+            foreach (var bounds in screens)
+            {
+                var cover = new Cover(bounds);
+                covers.Add(cover);
+                cover.MouseMove += OnMouseMove;
+                // Alt+F4 or a system close on one display should dismiss all covers.
+                cover.FormClosed += delegate { Restore(); };
+                show(cover);
+                if (!active) break;
+            }
+        }
+        catch
+        {
+            Restore();
+            throw;
         }
     }
 
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
-        // Showing a window can send WM_MOUSEMOVE even when the pointer stayed still.
-        if (((Cover)sender).PointToScreen(e.Location) != initialPointer) Restore();
+        PointerMoved(((Form)sender).PointToScreen(e.Location));
     }
 
-    private void Restore()
+    internal void PointerMoved(Point position)
     {
-        if (covers.Count == 0) return;
-        Cursor.Show();
+        // Showing a window can send WM_MOUSEMOVE even when the pointer stayed still.
+        if (position != initialPointer) Restore();
+    }
+
+    internal void Restore()
+    {
+        if (!active) return;
+        active = false;
+        setCursorHidden(false);
         foreach (var cover in covers) cover.Dispose();
         covers.Clear();
     }
@@ -123,8 +202,6 @@ internal sealed class BlackScreen : NativeWindow, IDisposable
     public void Dispose()
     {
         Restore();
-        if (registered) UnregisterHotKey(Handle, HotkeyId);
-        DestroyHandle();
     }
 
     private sealed class Cover : Form
@@ -149,13 +226,6 @@ internal sealed class BlackScreen : NativeWindow, IDisposable
                 parameters.ExStyle |= 0x0080; // WS_EX_TOOLWINDOW: omit from Alt+Tab.
                 return parameters;
             }
-        }
-
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            // Alt+F4 must not leave the other displays covered or the cursor hidden.
-            if (e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
-            base.OnFormClosing(e);
         }
     }
 }

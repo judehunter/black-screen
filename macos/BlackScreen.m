@@ -1,7 +1,4 @@
-#import <Cocoa/Cocoa.h>
-#import <Carbon/Carbon.h>
-
-static const EventHotKeyID shortcut = { 'BlSc', 1 };
+#import "Shortcut.h"
 
 @interface BlackView : NSView
 @end
@@ -18,64 +15,88 @@ static const EventHotKeyID shortcut = { 'BlSc', 1 };
 @property(strong) NSTimer *timer;
 @property NSPoint initialPointer;
 @property CGDirectDisplayID cursorDisplay;
-@property EventHotKeyRef key;
+@property(strong) Shortcut *shortcut;
+@property(strong) NSMenuItem *edit;
 @property EventHandlerRef handler;
 @property BOOL pressed;
-- (OSStatus)registerShortcut;
+- (OSStatus)installHandler;
 - (void)toggle;
 - (void)restore;
 @end
 
 static OSStatus handleKey(EventHandlerCallRef next, EventRef event, void *context) {
     (void)next;
+    BlackScreen *app = (__bridge BlackScreen *)context;
     EventHotKeyID key;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
                           sizeof(key), NULL, &key) != noErr ||
-        key.signature != shortcut.signature || key.id != shortcut.id)
+        key.signature != BlackScreenSignature || key.id != app.shortcut.identifier)
         return eventNotHandledErr;
 
-    BlackScreen *app = (__bridge BlackScreen *)context;
     BOOL down = GetEventKind(event) == kEventHotKeyPressed;
-    if (down && !app.pressed)
+    if (down && !app.pressed && !app.shortcut.editing)
         [app toggle];
     app.pressed = down;
     return noErr;
 }
 
 @implementation BlackScreen
-- (OSStatus)registerShortcut {
+- (OSStatus)installHandler {
     const EventTypeSpec events[] = {
         { kEventClassKeyboard, kEventHotKeyPressed },
         { kEventClassKeyboard, kEventHotKeyReleased }
     };
-    EventTargetRef target = GetApplicationEventTarget();
-    OSStatus result = InstallEventHandler(target, handleKey, 2, events,
-                                          (__bridge void *)self, &_handler);
-    if (result != noErr)
-        return result;
-    return RegisterEventHotKey(kVK_ANSI_B, controlKey | optionKey, shortcut,
-                               target, kEventHotKeyExclusive, &_key);
+    return InstallEventHandler(GetApplicationEventTarget(), handleKey, 2, events,
+                               (__bridge void *)self, &_handler);
+}
+
+- (void)updateMenu {
+    self.status.button.toolTip = [NSString stringWithFormat:@"Black Screen (%@)", self.shortcut.current];
+    self.edit.title = [NSString stringWithFormat:@"Shortcut: %@…", self.shortcut.current];
+}
+
+- (void)changeShortcut:(id)sender {
+    (void)sender;
+    if ([self.shortcut choose]) {
+        self.pressed = NO;
+        [self updateMenu];
+    }
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
-    OSStatus result = [self registerShortcut];
+    OSStatus result = [self installHandler];
     if (result != noErr) {
         NSAlert *alert = [[NSAlert alloc] init];
-        alert.messageText = @"Could not register Control+Option+B";
-        alert.informativeText = [NSString stringWithFormat:
-            @"Another app may be using this shortcut. Free it and reopen Black Screen. (Error %d)",
-            (int)result];
+        alert.messageText = @"Could not start Black Screen";
+        alert.informativeText = [NSString stringWithFormat:@"Keyboard handler error %d", (int)result];
         [alert runModal];
         [NSApp terminate:nil];
         return;
     }
 
+    NSURL *support = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory
+                                                           inDomains:NSUserDomainMask].firstObject;
+    self.shortcut = [[Shortcut alloc] initWithDirectory:[support URLByAppendingPathComponent:@"Black Screen"]];
+    NSError *error = nil;
+    if (![self.shortcut load:&error]) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"Choose a shortcut or cancel to quit";
+        alert.informativeText = error.localizedDescription;
+        [alert runModal];
+        if (![self.shortcut choose]) {
+            [NSApp terminate:nil];
+            return;
+        }
+    }
+
     self.status = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     self.status.button.image = [NSImage imageWithSystemSymbolName:@"display"
                                         accessibilityDescription:@"Black Screen"];
-    self.status.button.toolTip = @"Black Screen (Control+Option+B)";
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Black Screen"];
+    self.edit = [menu addItemWithTitle:@"Shortcut" action:@selector(changeShortcut:) keyEquivalent:@","];
+    self.edit.target = self;
+    [self updateMenu];
     [menu addItemWithTitle:@"Quit Black Screen" action:@selector(terminate:) keyEquivalent:@"q"];
     self.status.menu = menu;
 }
@@ -88,12 +109,7 @@ static OSStatus handleKey(EventHandlerCallRef next, EventRef event, void *contex
 
     NSArray<NSScreen *> *screens = NSScreen.screens;
     if (!screens.count) return;
-    self.initialPointer = NSEvent.mouseLocation;
-    self.covers = [NSMutableArray array];
-    CGDirectDisplayID display = CGMainDisplayID();
-    if (CGDisplayHideCursor(display) == kCGErrorSuccess)
-        self.cursorDisplay = display;
-
+    NSMutableArray<NSPanel *> *panels = [NSMutableArray array];
     for (NSScreen *screen in screens) {
         // A nonactivating panel can cover full-screen Spaces without switching apps.
         NSPanel *panel = [[NSPanel alloc] initWithContentRect:screen.frame
@@ -108,12 +124,23 @@ static OSStatus handleKey(EventHandlerCallRef next, EventRef event, void *contex
         panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
             NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
         [panel setFrame:screen.frame display:YES];
-        [self.covers addObject:panel];
-        [panel orderFrontRegardless];
+        [panels addObject:panel];
     }
-    // Sample only while covered. No global input monitor or Accessibility permission.
-    self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60 target:self
-        selector:@selector(checkPointer:) userInfo:nil repeats:YES];
+    self.initialPointer = NSEvent.mouseLocation;
+    self.covers = panels;
+    @try {
+        CGDirectDisplayID display = CGMainDisplayID();
+        if (CGDisplayHideCursor(display) == kCGErrorSuccess)
+            self.cursorDisplay = display;
+        for (NSPanel *panel in panels)
+            [panel orderFrontRegardless];
+        // Sample only while covered. No global input monitor or Accessibility permission.
+        self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60 target:self
+            selector:@selector(checkPointer:) userInfo:nil repeats:YES];
+    } @catch (NSException *exception) {
+        [self restore];
+        @throw exception;
+    }
 }
 
 - (void)checkPointer:(NSTimer *)timer {
@@ -125,13 +152,13 @@ static OSStatus handleKey(EventHandlerCallRef next, EventRef event, void *contex
 - (void)restore {
     [self.timer invalidate];
     self.timer = nil;
-    for (NSPanel *panel in self.covers)
-        [panel orderOut:nil];
-    self.covers = nil;
     if (self.cursorDisplay) {
         CGDisplayShowCursor(self.cursorDisplay);
         self.cursorDisplay = 0;
     }
+    for (NSPanel *panel in self.covers)
+        [panel orderOut:nil];
+    self.covers = nil;
 }
 
 - (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
@@ -142,7 +169,7 @@ static OSStatus handleKey(EventHandlerCallRef next, EventRef event, void *contex
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
     [self restore];
-    if (self.key) UnregisterEventHotKey(self.key);
+    [self.shortcut invalidate];
     if (self.handler) RemoveEventHandler(self.handler);
 }
 @end

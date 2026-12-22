@@ -2,16 +2,15 @@
 # Run in an isolated two-output Sway session, never on a user's compositor.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ${1:-} != --session ]]; then
-    exec dbus-run-session -- bash linux/test-wayland.sh --session
-fi
-unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY SWAYSOCK
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY SWAYSOCK DBUS_SESSION_BUS_ADDRESS
+exec dbus-run-session -- bash -euo pipefail <<'TEST'
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR=$(mktemp -d)
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=2
-export GDK_BACKEND=wayland NO_AT_BRIDGE=1
+export GDK_BACKEND=wayland NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory
 export PATH="$PWD/bin:$PATH"
 dir=$XDG_RUNTIME_DIR
+export XDG_CONFIG_HOME=$dir/config-home
 trap 'kill ${app:-} ${compositor:-} 2>/dev/null || true; wait || true; rm -rf "$dir"' EXIT
 cat >"$dir/config" <<EOF
 xwayland disable
@@ -34,6 +33,10 @@ else cat "$dir/log"; exit 1; fi
 export SWAYSOCK=$dir/sway-ipc.$UID.$compositor.sock
 [[ -S $SWAYSOCK ]]
 sleep .3
+bin/black-screen | grep 'Wayland'
+bin/black-screen shortcut | grep 'Wayland'
+if bin/black-screen shortcut Ctrl+Shift+F8; then exit 1; fi
+[[ ! -e $XDG_CONFIG_HOME/black-screen/shortcut ]]
 frame() {
     grim -t ppm "$dir/frame"
     # Strip the three PPM header lines and compare all RGB bytes with zero.
@@ -72,7 +75,14 @@ done
 restored
 bin/black-screen toggle
 black
+swaymsg -q output HEADLESS-1 mode 640x480
+sleep .25
+swaymsg -q output HEADLESS-1 mode 800x600
+restored
+bin/black-screen toggle
+black
 bin/black-screen quit
 wait "$app"
 unset app
 restored
+TEST

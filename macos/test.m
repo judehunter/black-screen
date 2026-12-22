@@ -6,7 +6,8 @@
 #include <string.h>
 #include <unistd.h>
 
-static void sendKey(UInt32 kind) {
+static void sendKey(BlackScreen *app, UInt32 kind) {
+    EventHotKeyID shortcut = { BlackScreenSignature, app.shortcut.identifier };
     EventRef event = NULL;
     assert(CreateEvent(NULL, kEventClassKeyboard, kind, GetCurrentEventTime(),
                        kEventAttributeNone, &event) == noErr);
@@ -49,27 +50,44 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication.sharedApplication finishLaunching];
         BlackScreen *app = [[BlackScreen alloc] init];
-        assert([app registerShortcut] == noErr);
-        sendKey(kEventHotKeyPressed);
-        sendKey(kEventHotKeyPressed);
-        sendKey(kEventHotKeyReleased);
+        assert([app installHandler] == noErr);
+        NSURL *directory = [NSURL fileURLWithPath:
+            [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+        app.shortcut = [[Shortcut alloc] initWithDirectory:directory];
+        NSError *error = nil;
+        assert([app.shortcut load:&error]);
+        assert([app.shortcut.current isEqualToString:@"Control+Option+B"]);
+        sendKey(app, kEventHotKeyPressed);
+        sendKey(app, kEventHotKeyPressed);
+        sendKey(app, kEventHotKeyReleased);
         [app checkPointer:app.timer];
         verifyCovers(app);
-        sendKey(kEventHotKeyPressed);
-        sendKey(kEventHotKeyReleased);
+        sendKey(app, kEventHotKeyPressed);
+        sendKey(app, kEventHotKeyReleased);
         assert(!app.covers && !app.cursorDisplay && !app.timer);
-        sendKey(kEventHotKeyPressed);
-        sendKey(kEventHotKeyReleased);
+        NSString *custom = @"Control+Shift+J";
+        assert([app.shortcut apply:custom save:YES error:&error]);
+        assert(![app.shortcut apply:@"B" save:YES error:&error]);
+        assert([app.shortcut.current isEqualToString:custom]);
+        [app.shortcut invalidate];
+        app.shortcut = [[Shortcut alloc] initWithDirectory:directory];
+        assert([app.shortcut load:&error]);
+        assert([app.shortcut.current isEqualToString:custom]);
+        Shortcut *duplicate = [[Shortcut alloc] initWithDirectory:directory];
+        assert(![duplicate load:&error]);
+        sendKey(app, kEventHotKeyPressed);
+        sendKey(app, kEventHotKeyReleased);
         verifyCovers(app);
         NSPoint p = NSEvent.mouseLocation;
         app.initialPointer = NSMakePoint(p.x + 1, p.y);
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
         assert(!app.covers && !app.cursorDisplay && !app.timer);
-        sendKey(kEventHotKeyPressed);
+        sendKey(app, kEventHotKeyPressed);
         [app applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
                                                                   object:NSApp]];
         assert(!app.covers && !app.cursorDisplay && !app.timer);
-        NSLog(@"PASS: registration, repeat, release, toggle, pointer delta, cleanup");
+        assert([[NSFileManager defaultManager] removeItemAtURL:directory error:&error]);
+        NSLog(@"PASS: registration, persistence, invalid input, conflict, repeat, toggle, pointer delta, cleanup");
     }
     return 0;
 }

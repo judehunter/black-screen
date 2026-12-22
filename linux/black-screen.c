@@ -1,17 +1,13 @@
-#include <gtk/gtk.h>
-#include <gdk/gdkx.h>
+#include "shortcut.h"
 #include <gdk/gdkwayland.h>
 #include <glib-unix.h>
-#include <X11/XKBlib.h>
-#include <X11/keysym.h>
 
 static GApplication *app;
 static GdkDisplay *display;
 static GSList *covers;
 static GtkWidget *pointer_window;
 static double initial_x, initial_y;
-static KeyCode shortcut;
-static gboolean pressed;
+static unsigned int pressed;
 
 static void restore(void)
 {
@@ -117,48 +113,16 @@ static GdkFilterReturn hotkey(GdkXEvent *raw, GdkEvent *event, gpointer data)
     (void)event;
     (void)data;
     XEvent *x = raw;
-    if ((x->type != KeyPress && x->type != KeyRelease) ||
-        x->xkey.keycode != shortcut || x->xkey.window != DefaultRootWindow(x->xkey.display))
+    if (x->type == KeyRelease && x->xkey.keycode == pressed) {
+        pressed = 0;
+        return GDK_FILTER_REMOVE;
+    }
+    if (x->type != KeyPress || !shortcut_matches(&x->xkey))
         return GDK_FILTER_CONTINUE;
-    gboolean down = x->type == KeyPress;
-    if (down && !pressed)
+    if (pressed != x->xkey.keycode)
         toggle();
-    pressed = down;
+    pressed = x->xkey.keycode;
     return GDK_FILTER_REMOVE;
-}
-
-static gboolean grab_shortcut(void)
-{
-    Display *dpy = gdk_x11_display_get_xdisplay(display);
-    Bool detectable;
-    if (!XkbSetDetectableAutoRepeat(dpy, True, &detectable) || !detectable)
-        return FALSE;
-    shortcut = XKeysymToKeycode(dpy, XK_b);
-    if (!shortcut)
-        return FALSE;
-
-    // Grab each combination of Caps, Num and Scroll Lock without stealing other shortcuts.
-    unsigned int locks = LockMask;
-    XModifierKeymap *map = XGetModifierMapping(dpy);
-    KeyCode num = XKeysymToKeycode(dpy, XK_Num_Lock);
-    KeyCode scroll = XKeysymToKeycode(dpy, XK_Scroll_Lock);
-    for (int i = 0; i < 8 * map->max_keypermod; ++i) {
-        KeyCode code = map->modifiermap[i];
-        if (code && (code == num || code == scroll))
-            locks |= 1U << (i / map->max_keypermod);
-    }
-    XFreeModifiermap(map);
-    gdk_x11_display_error_trap_push(display);
-    for (unsigned int mask = locks;; mask = (mask - 1) & locks) {
-        XGrabKey(dpy, shortcut, ControlMask | Mod1Mask | mask, DefaultRootWindow(dpy),
-                 False, GrabModeAsync, GrabModeAsync);
-        if (!mask)
-            break;
-    }
-    if (gdk_x11_display_error_trap_pop(display))
-        return FALSE;
-    gdk_window_add_filter(NULL, hotkey, NULL);
-    return TRUE;
 }
 
 static gboolean quit(gpointer data)
@@ -169,15 +133,22 @@ static gboolean quit(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
+static const char usage[] =
+    "Usage: black-screen [toggle|restore|quit]\n"
+    "       black-screen shortcut [KEY|reset]  (X11 only; example: Ctrl+Shift+J)\n"
+    "X11: run without arguments to listen. Wayland: bind black-screen toggle in desktop settings.\n";
+
 static int command(GApplication *application, GApplicationCommandLine *line, gpointer data)
 {
     (void)data;
     int argc;
     g_auto(GStrv) args = g_application_command_line_get_arguments(line, &argc);
     const char *action = argc > 1 ? args[1] : "start";
-    if (argc > 2 || (!g_str_equal(action, "toggle") && !g_str_equal(action, "start") &&
-                     !g_str_equal(action, "quit") && !g_str_equal(action, "restore"))) {
-        g_application_command_line_printerr(line, "Usage: black-screen [toggle|restore|quit]\n");
+    gboolean configure = g_str_equal(action, "shortcut");
+    gboolean start = g_str_equal(action, "start");
+    if (argc > (configure ? 3 : 2) || (!configure && !start && !g_str_equal(action, "toggle") &&
+        !g_str_equal(action, "quit") && !g_str_equal(action, "restore"))) {
+        g_application_command_line_printerr(line, "%s", usage);
         return 2;
     }
     if (g_str_equal(action, "quit") || g_str_equal(action, "restore")) {
@@ -186,40 +157,46 @@ static int command(GApplication *application, GApplicationCommandLine *line, gpo
             g_application_quit(application);
         return 0;
     }
-    if (display) {
-        if (g_str_equal(action, "toggle"))
-            toggle();
-        else
-            g_application_command_line_print(line, "Black Screen is already running.\n");
-        return 0;
-    }
-    if (!gtk_init_check(NULL, NULL)) {
+    gboolean first = display == NULL;
+    if (first && !gtk_init_check(NULL, NULL)) {
         g_application_command_line_printerr(line, "Cannot open the graphical desktop.\n");
         return 1;
     }
     display = gdk_display_get_default();
-    if (GDK_IS_WAYLAND_DISPLAY(display) && g_str_equal(action, "start")) {
-        g_application_command_line_print(line,
-            "Wayland: bind Ctrl+Alt+B to the full path of black-screen followed by toggle.\n");
-        return 0;
+    if (start || configure) {
+        if (GDK_IS_WAYLAND_DISPLAY(display)) {
+            g_application_command_line_print(line,
+                "Wayland: choose the shortcut in desktop settings; bind the absolute path of black-screen followed by toggle.\n");
+            return configure && argc == 3 ? 2 : 0;
+        }
+        int status = shortcut_command(line, argc == 3 ? args[2] : NULL, start);
+        if (!status && first && configure && argc == 3)
+            g_application_command_line_print(line, "Run black-screen to activate it.\n");
+        if (status || configure || !first)
+            return status;
     }
-    if (g_str_equal(action, "start") && !grab_shortcut()) {
-        g_application_command_line_printerr(line,
-            "Cannot register Ctrl+Alt+B. Free the shortcut or bind it to black-screen toggle.\n");
-        return 1;
+    if (first) {
+        g_application_hold(application);
+        if (GDK_IS_X11_DISPLAY(display))
+            gdk_window_add_filter(NULL, hotkey, NULL);
+        g_signal_connect(gdk_display_get_default_screen(display), "monitors-changed",
+                         G_CALLBACK(monitors_changed), NULL);
     }
-    g_application_hold(application);
-    g_signal_connect(gdk_display_get_default_screen(display), "monitors-changed",
-                     G_CALLBACK(monitors_changed), NULL);
-    if (g_str_equal(action, "toggle"))
+    if (!start)
         toggle();
-    else
-        g_application_command_line_print(line, "Ctrl+Alt+B ready. Run black-screen quit to exit.\n");
     return 0;
 }
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && g_str_equal(argv[1], "--version")) {
+        g_print("Black Screen 1.1.0-beta.2\n");
+        return 0;
+    }
+    if (argc == 2 && (g_str_equal(argv[1], "--help") || g_str_equal(argv[1], "-h"))) {
+        g_print("%s", usage);
+        return 0;
+    }
     // GApplication uses the user's session bus for atomic startup and command forwarding.
     g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
     if (!bus) {
@@ -232,6 +209,8 @@ int main(int argc, char **argv)
     g_unix_signal_add(SIGINT, quit, NULL);
     g_unix_signal_add(SIGTERM, quit, NULL);
     int result = g_application_run(app, argc, argv);
+    restore();
+    shortcut_release();
     g_object_unref(app);
     return result;
 }
