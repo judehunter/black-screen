@@ -60,3 +60,7 @@ The test sends events to its own handler, samples the rendered panels and change
 After building on Linux, `bash linux/test-x11.sh` uses Xvfb, xauth, xdotool, libXfixes development headers and `dbus-run-session`. `bash linux/test-wayland.sh` uses headless Sway, swaybg, grim, wlrctl and `dbus-run-session`. Both create isolated displays. GNOME and KDE setup instructions have not been tested on those desktops.
 
 On real hardware, check each display (including mixed scaling), hold and release the shortcut, press it again, and repeat with a small mouse move. Verify that quitting releases the binding and restores the cursor.
+
+## AI disclosure
+
+> This is a tiny vibe-coded app that I didn't care to spend my own time on. Use at your own risk.
