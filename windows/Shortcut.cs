@@ -108,6 +108,7 @@ internal sealed class Shortcut : IDisposable
 
 internal sealed class ShortcutDialog : Form
 {
+    private readonly Shortcut shortcut;
     private readonly ComboBox modifiers = new ComboBox {
         AccessibleName = "Modifiers", DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
     private readonly ComboBox key = new ComboBox {
@@ -115,6 +116,10 @@ internal sealed class ShortcutDialog : Form
 
     internal ShortcutDialog(Shortcut shortcut)
     {
+        this.shortcut = shortcut;
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Black Screen shortcut";
         Font = SystemFonts.MessageBoxFont;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -122,30 +127,18 @@ internal sealed class ShortcutDialog : Form
         MaximizeBox = MinimizeBox = false;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        var layout = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(12),
-            FlowDirection = FlowDirection.TopDown };
-        var choices = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var layout = CompactPanel();
+        layout.Padding = new Padding(12);
+        layout.FlowDirection = FlowDirection.TopDown;
+        var choices = CompactPanel();
+        var buttons = CompactPanel();
         var reset = new Button { Text = "&Reset", AutoSize = true };
-        var save = new Button { Text = "&Save", AutoSize = true };
+        var save = new Button { Text = "&Save", DialogResult = DialogResult.OK, AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         modifiers.Items.AddRange(Shortcut.Modifiers);
         key.Items.AddRange(Shortcut.KeyNames);
-        SelectShortcut(shortcut.Current ?? Shortcut.Default);
-        reset.Click += delegate { SelectShortcut(Shortcut.Default); };
-        save.Click += delegate
-        {
-            try
-            {
-                shortcut.Change(modifiers.Text + "+" + key.Text);
-                DialogResult = DialogResult.OK;
-            }
-            catch (Exception error)
-            {
-                MessageBox.Show(this, error.Message, "Shortcut not changed",
-                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-        };
+        Selection = shortcut.Current ?? Shortcut.Default;
+        reset.Click += delegate { ResetSelection(); };
         AcceptButton = save;
         CancelButton = cancel;
         choices.Controls.AddRange(new Control[] { modifiers, key });
@@ -153,12 +146,47 @@ internal sealed class ShortcutDialog : Form
         layout.Controls.AddRange(new Control[] {
             new Label { Text = "Choose the global toggle shortcut:", AutoSize = true }, choices, buttons });
         Controls.Add(layout);
+        ActiveControl = modifiers;
+        ResumeLayout(true);
     }
 
-    private void SelectShortcut(string value)
+    private static FlowLayoutPanel CompactPanel()
     {
-        int split = value.LastIndexOf('+');
-        modifiers.SelectedItem = value.Substring(0, split);
-        key.SelectedItem = value.Substring(split + 1);
+        return new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                                     WrapContents = false, Margin = Padding.Empty };
+    }
+
+    internal string Selection
+    {
+        get { return modifiers.SelectedItem + "+" + key.SelectedItem; }
+        set
+        {
+            int split = value.LastIndexOf('+');
+            modifiers.SelectedItem = value.Substring(0, split);
+            key.SelectedItem = value.Substring(split + 1);
+        }
+    }
+
+    internal void ResetSelection()
+    {
+        Selection = Shortcut.Default;
+    }
+
+    internal void ApplySelection()
+    {
+        if (DialogResult == DialogResult.OK) shortcut.Change(Selection);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (e.Cancel) return;
+        try { ApplySelection(); }
+        catch (Exception error)
+        {
+            e.Cancel = true;
+            MessageBox.Show(this, error.Message, "Shortcut not changed",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 }

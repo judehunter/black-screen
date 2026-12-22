@@ -58,6 +58,38 @@ internal static class Tests
         Console.WriteLine("PASS: covers, stationary pointer, both restore paths, failure and exit");
     }
 
+    private static void CheckPicker(Shortcut binding)
+    {
+        using (var dialog = new ShortcutDialog(binding))
+        {
+            Check(dialog.ActiveControl is ComboBox, "keyboard starts in picker");
+            foreach (Control row in dialog.Controls[0].Controls)
+            {
+                if (!(row is FlowLayoutPanel)) continue;
+                int height = 0;
+                foreach (Control item in row.Controls)
+                    height = Math.Max(height, item.Height + item.Margin.Vertical);
+                Check(row.Height == height, "picker row fits its controls");
+            }
+            Check(dialog.Selection == Shortcut.Default, "initial picker selection");
+            dialog.Selection = "Ctrl+Shift+F8";
+            Check(dialog.Selection == "Ctrl+Shift+F8", "changed picker selection");
+            dialog.DialogResult = dialog.AcceptButton.DialogResult;
+            dialog.ApplySelection();
+            Check(!dialog.Visible && binding.Current == "Ctrl+Shift+F8", "picker save");
+        }
+        using (var dialog = new ShortcutDialog(binding))
+        {
+            Check(dialog.Selection == "Ctrl+Shift+F8", "reopened picker");
+            dialog.ResetSelection();
+            Check(dialog.Selection == Shortcut.Default, "picker reset");
+            dialog.DialogResult = dialog.CancelButton.DialogResult;
+            dialog.ApplySelection();
+            Check(!dialog.Visible && binding.Current == "Ctrl+Shift+F8", "picker cancel");
+        }
+        Console.WriteLine("PASS: unshown picker selection, change, save, reopen, reset and cancel");
+    }
+
     private static void CheckShortcut(string directory)
     {
         var live = new Dictionary<int, Keys>();
@@ -74,7 +106,7 @@ internal static class Tests
         {
             binding.Load();
             Check(binding.Current == Shortcut.Default && live[binding.Id] == Keys.B, "default");
-            binding.Change("Ctrl+Shift+F8");
+            CheckPicker(binding);
             Throws<InvalidDataException>(() => binding.Change("B"));
             Throws<Win32Exception>(() => binding.Change("Ctrl+Alt+X"));
             Check(live.Count == 1 && live[binding.Id] == Keys.F8, "keep previous grab");
