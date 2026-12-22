@@ -1,24 +1,22 @@
 # Black Screen
 
-Press **Ctrl+Alt+B** (**Control+Option+B** on Mac) to cover your displays in black and hide the pointer. Press it again or move the mouse to restore the desktop.
+Press **Ctrl+Alt+B** to cover your displays in black and hide the pointer. Press it again or move the mouse to restore the desktop. On Wayland, set up the shortcut first.
 
 The monitors stay powered, and programs keep running. This isn't a screen lock. Other apps may still receive keystrokes, and system prompts, notifications, or exclusive full-screen apps can appear above the covers. Use your OS lock screen for privacy.
 
 ## Run
 
-Download your platform's file from [Releases](https://github.com/judehunter/black-screen/releases). No startup entries or display power settings are changed.
+The [v1.1.0-beta.1 prerelease](https://github.com/judehunter/black-screen/releases/tag/v1.1.0-beta.1) includes **Windows and Linux x86-64 binaries**. **macOS is source only, unbuilt and unverified.** No startup entries or display power settings are changed.
 
 **Windows 10/11** · Double-click `BlackScreen.exe`. Right-click the monitor icon in the notification area (possibly under **Show hidden icons**) and choose **Exit** to quit. The executable is unsigned and uses .NET Framework 4.8.
 
-**macOS 11 or later** · Unzip `black-screen-macos-universal.zip` and open **Black Screen.app** on an Intel or Apple Silicon Mac. Click its monitor icon in the menu bar to quit. Test builds are ad-hoc signed, without Apple notarization. Gatekeeper may block downloaded copies; if you prefer, build locally with the instructions below. The shortcut uses the physical B position on a US keyboard.
-
-If shortcut registration fails on Windows, macOS or X11, close the app using that shortcut or change its binding, then reopen Black Screen.
-
-**Linux** · Extract `black-screen-linux-x86_64.tar.gz` to a permanent folder. The binary needs glibc 2.34+, GTK 3.24 with X11 and Wayland support, libX11, and a desktop D-Bus session. Run commands below from the extracted directory.
+**Linux x86-64** · Extract `black-screen-linux-x86_64.tar.gz` to a permanent folder. The binary needs glibc 2.34+, GTK 3.24 with X11 and Wayland support, libX11, and a desktop D-Bus session. Run commands below from the extracted directory.
 
 - **X11:** Run `./black-screen` and leave it running. The app registers the shortcut itself. Press Ctrl+C in that terminal to quit.
 - **Wayland:** Assign **Ctrl+Alt+B** to the command `/absolute/path/to/black-screen toggle` using your desktop settings. Get the executable's full path with `realpath ./black-screen` and append ` toggle`. The first shortcut press starts the app and covers the displays; later invocations reach the same process. Running without arguments prints setup instructions.
 - **Recovery:** `./black-screen restore` removes the covers. `./black-screen quit` also exits. You can use the command binding on X11 instead of running the built-in shortcut listener.
+
+If shortcut registration fails on Windows or X11, free Ctrl+Alt+B in the other app and reopen Black Screen.
 
 ### Wayland shortcut setup
 
@@ -35,11 +33,30 @@ Wayland gives the compositor control over shortcut delivery, repeat behavior, fu
 From the repository root, run the command for your OS. Outputs go in `bin/`.
 
 - **Windows:** `build.cmd` uses the .NET Framework C# compiler included with Windows.
-- **macOS:** `sh macos/build.sh` uses Xcode Command Line Tools with a macOS 11+ SDK. It builds both architectures, verifies the universal binary, signs locally and creates the ZIP.
 - **Linux:** `sh linux/build.sh` uses a C11 compiler, `pkg-config`, GTK 3 and X11 development headers (`gcc pkg-config libgtk-3-dev libx11-dev` on Ubuntu). It creates the executable and a tarball for the build machine's architecture.
+
+### macOS — experimental source only
+
+The `macos/` code targets macOS 11+ on Intel and Apple Silicon. It has had a static review only. **There is no Mac binary to download.** Get **Source code (zip)** from the prerelease, extract it, and open Terminal in the extracted repository. With Xcode Command Line Tools and a macOS 11+ SDK that supports both architectures:
+
+```sh
+sh macos/build.sh
+open "bin/Black Screen.app"
+```
+
+The build script requests both architectures, checks them with `lipo`, and signs the app locally (ad hoc, without notarization). The intended shortcut is **Control+Option+B** (physical US B key). Use the monitor icon in the menu bar to quit. If registration fails, check whether another app has the shortcut.
+
+**Optional Mac smoke test:** Quit the app first. Use a spare logged-in graphical session with no active work; this test registers the shortcut and briefly blacks out every display. The first command only compiles the test. The second explicitly enables it. A ten-second process timeout limits the blackout.
+
+```sh
+xcrun clang -Wall -Wextra -fobjc-arc macos/test.m -framework Cocoa -framework Carbon -o bin/test-mac
+bin/test-mac --allow-blackout
+```
+
+The test sends events to its own handler, samples the rendered panels and changes the stored pointer baseline to exercise restoration. It leaves the physical mouse alone. Real key delivery, mouse movement, cursor visibility and full-screen Spaces still need manual testing.
 
 ## Verification
 
-`bash linux/test-x11.sh` uses Xvfb, xauth, xdotool, libXfixes development headers and `dbus-run-session`. `bash linux/test-wayland.sh` uses headless Sway, swaybg, grim, wlrctl and `dbus-run-session`. Both create isolated displays. The macOS workflow builds the bundle and tests the event handler, panels and pointer comparison on disposable runners. It uses synthetic hotkey events and an offset pointer baseline.
+After building on Linux, `bash linux/test-x11.sh` uses Xvfb, xauth, xdotool, libXfixes development headers and `dbus-run-session`. `bash linux/test-wayland.sh` uses headless Sway, swaybg, grim, wlrctl and `dbus-run-session`. Both create isolated displays. GNOME and KDE setup instructions have not been tested on those desktops.
 
 On real hardware, check each display (including mixed scaling), hold and release the shortcut, press it again, and repeat with a small mouse move. Verify that quitting releases the binding and restores the cursor.

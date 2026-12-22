@@ -1,7 +1,10 @@
-// Only run on a disposable macOS runner. Never move the host's mouse.
+// Opt in only on a spare graphical session: the test briefly covers every screen.
 #define BLACK_SCREEN_TEST
 #import "BlackScreen.m"
 #include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 static void sendKey(UInt32 kind) {
     EventRef event = NULL;
@@ -36,7 +39,13 @@ static void verifyCovers(BlackScreen *app) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc != 2 || strcmp(argv[1], "--allow-blackout") != 0) {
+        fprintf(stderr, "Use --allow-blackout in a spare Mac session to run this display test.\n");
+        return 2;
+    }
+    // Exit even if AppKit stops processing the timer while the displays are covered.
+    alarm(10);
     @autoreleasepool {
         [NSApplication.sharedApplication finishLaunching];
         BlackScreen *app = [[BlackScreen alloc] init];
@@ -57,7 +66,8 @@ int main(void) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
         assert(!app.covers && !app.cursorDisplay && !app.timer);
         sendKey(kEventHotKeyPressed);
-        [app applicationWillTerminate:nil];
+        [app applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
+                                                                  object:NSApp]];
         assert(!app.covers && !app.cursorDisplay && !app.timer);
         NSLog(@"PASS: registration, repeat, release, toggle, pointer delta, cleanup");
     }

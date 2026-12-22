@@ -21,6 +21,7 @@ static const EventHotKeyID shortcut = { 'BlSc', 1 };
 @property EventHotKeyRef key;
 @property EventHandlerRef handler;
 @property BOOL pressed;
+- (OSStatus)registerShortcut;
 - (void)toggle;
 - (void)restore;
 @end
@@ -85,13 +86,15 @@ static OSStatus handleKey(EventHandlerCallRef next, EventRef event, void *contex
         return;
     }
 
+    NSArray<NSScreen *> *screens = NSScreen.screens;
+    if (!screens.count) return;
     self.initialPointer = NSEvent.mouseLocation;
     self.covers = [NSMutableArray array];
     CGDirectDisplayID display = CGMainDisplayID();
     if (CGDisplayHideCursor(display) == kCGErrorSuccess)
         self.cursorDisplay = display;
 
-    for (NSScreen *screen in NSScreen.screens) {
+    for (NSScreen *screen in screens) {
         // A nonactivating panel can cover full-screen Spaces without switching apps.
         NSPanel *panel = [[NSPanel alloc] initWithContentRect:screen.frame
             styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel

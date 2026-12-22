@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 if [[ ${1:-} != --session ]]; then
     exec dbus-run-session -- bash linux/test-wayland.sh --session
 fi
-unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY SWAYSOCK
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR=$(mktemp -d)
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=2
