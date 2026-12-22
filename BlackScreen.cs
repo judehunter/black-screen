@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Black Screen")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 judehunter")]
-[assembly: AssemblyVersion("1.1.0.2")]
-[assembly: AssemblyInformationalVersion("1.1.0-beta.2")]
+[assembly: AssemblyVersion("1.1.0.3")]
+[assembly: AssemblyInformationalVersion("1.1.0")]
 
 internal sealed class BlackScreen : NativeWindow, IDisposable
 {

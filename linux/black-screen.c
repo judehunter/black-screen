@@ -190,7 +190,7 @@ static int command(GApplication *application, GApplicationCommandLine *line, gpo
 int main(int argc, char **argv)
 {
     if (argc == 2 && g_str_equal(argv[1], "--version")) {
-        g_print("Black Screen 1.1.0-beta.2\n");
+        g_print("Black Screen 1.1.0\n");
         return 0;
     }
     if (argc == 2 && (g_str_equal(argv[1], "--help") || g_str_equal(argv[1], "-h"))) {

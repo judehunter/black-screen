@@ -4,9 +4,13 @@ Press **Ctrl+Alt+B** to cover your displays in black and hide the pointer. Press
 
 The monitors stay powered, and programs keep running. This isn't a screen lock. Other apps may still receive keystrokes, and system prompts, notifications, or exclusive full-screen apps can appear above the covers. Use your OS lock screen for privacy.
 
-## Get started
+## Download Black Screen 1.1.0
 
-See [Releases](https://github.com/judehunter/black-screen/releases) for Windows and Linux x86-64 downloads. The instructions below cover **1.1.0-beta.2**. Earlier versions use a fixed shortcut on Windows and X11. **macOS is source only, unbuilt and unverified.** No startup entries or display power settings are changed.
+- [Windows 10/11 — BlackScreen.exe](https://github.com/judehunter/black-screen/releases/download/v1.1.0/BlackScreen.exe)
+- [Linux x86-64 — black-screen-linux-x86_64.tar.gz](https://github.com/judehunter/black-screen/releases/download/v1.1.0/black-screen-linux-x86_64.tar.gz)
+- [macOS — source only, unbuilt and unverified](#macos--experimental-source-only)
+
+See the [release notes](https://github.com/judehunter/black-screen/releases/tag/v1.1.0) for SHA-256 checksums. No startup entries or display power settings are changed.
 
 ### Windows 10/11
 
@@ -49,7 +53,7 @@ From the repository root, run the command for your OS. Outputs go in `bin/`.
 
 ### macOS — experimental source only
 
-The `macos/` code targets macOS 11+ on Intel and Apple Silicon. It has had a static review only. **There is no Mac binary to download.** Get **Source code (zip)** from the prerelease, extract it, and open Terminal in the extracted repository. With Xcode Command Line Tools and a macOS 11+ SDK that supports both architectures:
+The `macos/` code targets macOS 11+ on Intel and Apple Silicon. It has had a static review only. **There is no Mac binary to download.** Download the [1.1.0 source archive](https://github.com/judehunter/black-screen/archive/refs/tags/v1.1.0.zip), extract it, and open Terminal in the extracted repository. With Xcode Command Line Tools and a macOS 11+ SDK that supports both architectures:
 
 ```sh
 sh macos/build.sh
